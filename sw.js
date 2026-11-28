@@ -1,5 +1,5 @@
 // Bump VERSION whenever you deploy changes so phones pick up the new files.
-const VERSION = 'liftlog-v5';
+const VERSION = 'liftlog-v6';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'anim.js', 'programs.js', 'config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
