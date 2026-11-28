@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="LiftLog">
+<meta name="theme-color" content="#0e0e10">
+<title>LiftLog</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <main id="main"></main>
+  <div id="restbar" class="restbar hidden">
+    <div class="rest-label">Rest</div>
+    <div id="rest-time" class="rest-time">0:00</div>
+    <button data-act="rest-adj" data-v="-15">−15</button>
+    <button data-act="rest-adj" data-v="15">+15</button>
+    <button data-act="rest-skip" class="ghost">Skip</button>
+  </div>
+  <nav id="nav" class="nav">
+    <button data-nav="home"><span class="ni">◉</span>Home</button>
+    <button data-nav="history"><span class="ni">☰</span>History</button>
+    <button data-nav="body"><span class="ni">◆</span>Body</button>
+    <button data-nav="settings"><span class="ni">⚙</span>Settings</button>
+  </nav>
+  <div id="modal" class="modal hidden"></div>
+  <div id="toast" class="toast hidden"></div>
+</div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
