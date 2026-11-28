@@ -1,6 +1,6 @@
-﻿// Bump VERSION whenever you deploy changes so phones pick up the new files.
-const VERSION = 'liftlog-v3';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest',
+// Bump VERSION whenever you deploy changes so phones pick up the new files.
+const VERSION = 'liftlog-v4';
+const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'anim.js', 'config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
@@ -24,4 +24,3 @@ self.addEventListener('fetch', e => {
     return cached || (await network) || cache.match('index.html');
   }));
 });
-

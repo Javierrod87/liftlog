@@ -13,6 +13,7 @@ const fmtDate = ts => new Date(ts).toLocaleDateString(undefined, { weekday: 'sho
 const fmtNum = n => (Math.round(n * 10) / 10).toLocaleString();
 const num = v => { const n = parseFloat(v); return isFinite(n) ? n : null; };
 const e1rm = (w, r) => (w > 0 && r > 0) ? (r === 1 ? w : w * (1 + Math.min(r, 15) / 30)) : 0;
+const animThumb = (id, cls = 'thumb', tap = true) => (window.ANIM && ANIM.has(id)) ? `<div class="anim-wrap ${cls}"${tap ? ` data-act="show-anim" data-id="${id}"` : ''}>${ANIM.svg(id)}</div>` : '';
 function toast(msg, ms = 2200) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), ms); }
 
 /* ---------- default data ---------- */
@@ -159,7 +160,7 @@ function exCard(en, i) {
   }
   const target = en.repMin ? `${en.target || en.sets.length} × ${en.repMin}${en.repMax && en.repMax !== en.repMin ? '–' + en.repMax : ''}` : '';
   return `<div class="card ex-card" data-ei="${i}">
-    <div class="ex-head"><div class="grow"><div class="ex-name">${esc(e.name)}</div>
+    <div class="ex-head">${animThumb(en.exId)}<div class="grow"><div class="ex-name">${esc(e.name)}</div>
       <div class="ex-target">${target}${target ? ' · ' : ''}rest ${fmtRest(en.rest || S.settings.restDefault)}</div></div>
       <button class="sm ghost" data-act="ex-menu" data-ei="${i}">•••</button></div>
     ${last ? `<div class="ex-last">Last (${fmtDate(last.date)}): ${last.sets.map(x => `${fmtNum(x.w || 0)}×${x.r}`).join(' · ')}</div>` : '<div class="ex-last">No history yet</div>'}
@@ -340,7 +341,7 @@ VIEWS.template = () => {
   <label>Plan name</label><input id="t-name" value="${esc(t.name)}">
   <div class="card" style="margin-top:12px">
     ${t.items.map((it, i) => `<div class="tmpl-item" data-ti="${i}">
-      <div style="font-weight:600;align-self:center">${i + 1}. ${esc(ex(it.exId).name)}</div>
+      <div class="row" style="font-weight:600">${animThumb(it.exId, 'mini')}<div>${i + 1}. ${esc(ex(it.exId).name)}</div></div>
       <div class="row" style="gap:4px"><button class="sm ghost" data-act="t-up" data-i="${i}">↑</button><button class="sm ghost" data-act="t-down" data-i="${i}">↓</button><button class="sm ghost" data-act="t-swap" data-i="${i}">⇄</button><button class="sm ghost" data-act="t-del" data-i="${i}">✕</button></div>
       <div class="tmpl-nums">
         <div><label>Sets</label><input data-tf="sets" inputmode="numeric" value="${it.sets}"></div>
@@ -366,7 +367,7 @@ function openPicker(cb) {
     const items = S.exercises.filter(e => !q || e.name.toLowerCase().includes(q));
     const groups = {}; items.forEach(e => (groups[e.group || 'Other'] ||= []).push(e));
     $('#pk-list').innerHTML = (q && !S.exercises.some(e => e.name.toLowerCase() === q) ? `<div class="card" style="margin:6px 0"><div class="row"><div class="grow">Create “${esc($('#pk-q').value.trim())}”</div><select id="pk-group" style="width:auto">${['Chest', 'Back', 'Shoulders', 'Arms', 'Legs', 'Core', 'Other'].map(g => `<option>${g}</option>`).join('')}</select><button class="sm primary" data-act="pk-create">Add</button></div></div>` : '')
-      + Object.keys(groups).sort().map(g => `<div class="mute small" style="margin:12px 0 2px">${g}</div>${groups[g].map(e => `<div class="list-item" data-act="pk-pick" data-id="${e.id}">${esc(e.name)}</div>`).join('')}`).join('');
+      + Object.keys(groups).sort().map(g => `<div class="mute small" style="margin:12px 0 2px">${g}</div>${groups[g].map(e => `<div class="list-item" data-act="pk-pick" data-id="${e.id}">${animThumb(e.id, 'mini', false)}<div class="grow">${esc(e.name)}</div></div>`).join('')}`).join('');
   };
   $('#pk-q').addEventListener('input', draw); draw();
 }
@@ -554,6 +555,7 @@ document.addEventListener('click', async e => {
     case 'ex-remove': { const i = +el.dataset.ei; const en = S.active.entries[i]; if (en.sets.some(x => x.done) && !confirm('This exercise has logged sets. Remove it?')) return; S.active.entries.splice(i, 1); save(); closeModal(); return render(); }
     case 'rest-adj': if (S.active && S.active.restEnd) { S.active.restEnd += (+el.dataset.v) * 1000; if (S.active.restEnd > Date.now()) beeped = false; save(true); updateRestBar(); } return;
     case 'rest-skip': if (S.active) { S.active.restEnd = null; save(true); updateRestBar(); } return;
+    case 'show-anim': e.stopPropagation(); return sheet(`<div class="row between"><h2>${esc(ex(id).name)}</h2><button class="sm ghost" data-act="close-modal">Close</button></div><div class="anim-wrap big">${ANIM.svg(id)}</div><div class="mute small" style="margin-top:8px">${esc(ex(id).group)}</div>`);
     case 'close-modal': return closeModal();
     case 'pk-pick': { const cb = pickerCb; closeModal(); return cb && cb(id); }
     case 'pk-create': { const name = $('#pk-q').value.trim(); if (!name) return; const e2 = { id: 'c-' + uid(), name, group: $('#pk-group').value }; S.exercises.push(e2); save(); const cb = pickerCb; closeModal(); return cb && cb(e2.id); }
