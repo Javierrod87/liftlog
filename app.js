@@ -69,6 +69,56 @@ const saveAuth = () => auth ? localStorage.setItem(LS_AUTH, JSON.stringify(auth)
 const ex = id => S.exercises.find(e => e.id === id) || { id, name: id, group: '' };
 const unit = () => S.settings.units;
 
+/* ---------- program library migration (one-time, additive only) ---------- */
+function migratePrograms() {
+  const L = window.LIFTLOG_PROGRAMS; if (!L) return false;
+  S.migrations = S.migrations || [];
+  if (S.migrations.includes('programs-v1')) return false;
+  // rename only if still the original default name, so a custom name is never overwritten; ids never change
+  const RENAME = { 'leg-curl': ['Leg Curl', 'Lying Leg Curl'], 'bb-curl': ['Barbell Curl', 'Barbell / EZ-Bar Curl'], 'pullup': ['Pull-Up', 'Pull-Up / Assisted Pull-Up'] };
+  for (const e of L.exercises) {
+    const cur = S.exercises.find(x => x.id === e.id);
+    if (!cur) S.exercises.push({ id: e.id, name: e.name, group: e.group, muscle: e.muscle, sec: e.sec, equip: e.equip });
+    else {
+      if (cur.muscle == null) cur.muscle = e.muscle; if (cur.sec == null) cur.sec = e.sec; if (cur.equip == null) cur.equip = e.equip;
+      const rn = RENAME[e.id]; if (rn && cur.name === rn[0]) cur.name = rn[1];
+    }
+  }
+  const origIds = S.templates.map(t => t.id);
+  const have = new Set(origIds);
+  for (const t of L.templates) if (!have.has(t.id)) S.templates.push(JSON.parse(JSON.stringify(t)));
+  S.programs = S.programs || [];
+  if (origIds.length && !S.programs.some(p => p.id === 'orig')) S.programs.push({ id: 'orig', name: 'Original plans', templates: origIds });
+  for (const p of L.programs) if (!S.programs.some(x => x.id === p.id)) S.programs.push(JSON.parse(JSON.stringify(p)));
+  if (!S.activeProgram) S.activeProgram = L.defaultProgram;
+  S.migrations.push('programs-v1');
+  return true;
+}
+const progOf = () => (S.programs || []).find(p => p.id === S.activeProgram) || null;
+function programTemplates() {
+  const p = progOf(); if (!p) return S.templates;
+  return p.templates.map(id => S.templates.find(t => t.id === id)).filter(Boolean);
+}
+const LIB = () => window.LIFTLOG_PROGRAMS || { routines: {}, cooldown: [], techText: {} };
+const ENTRY_FIELDS = ['repMin', 'repMax', 'boMin', 'boMax', 'rest', 'rir', 'role', 'tech', 'superset', 'warm', 'alts', 'repNote'];
+// Low-energy day: -1 set on every 3+ set exercise, no drop sets, then drop trailing accessory/core units until ~25% lighter (max ~35%)
+function lowEnergyItems(items) {
+  const base = items.reduce((a, i) => a + i.sets, 0);
+  let out = items.map(i => ({ ...i, sets: i.sets >= 3 ? i.sets - 1 : i.sets, tech: i.tech === 'drop' ? undefined : i.tech }));
+  const cut = arr => 1 - arr.reduce((a, i) => a + i.sets, 0) / base;
+  let k = out.length - 1;
+  while (cut(out) < 0.25 && k >= 0) {
+    const it = out[k];
+    if (!it.role || 'PSH'.includes(it.role)) { k--; continue; }
+    const unitIdx = it.superset ? out.map((x, j) => x.superset === it.superset ? j : -1).filter(j => j >= 0) : [k];
+    const trial = out.filter((x, j) => !unitIdx.includes(j));
+    if (cut(trial) > 0.36) { k--; continue; }
+    out = trial; k = Math.min(k, out.length) - 1;
+  }
+  return out;
+}
+const roundTo = (w, inc) => Math.round(w / inc) * inc;
+
 /* ---------- history helpers ---------- */
 function lastPerformance(exId, beforeTs = Infinity) {
   for (let i = S.sessions.length - 1; i >= 0; i--) {
@@ -89,12 +139,12 @@ function sessionStats(s) {
   return { sets, vol, dur: ((s.end || Date.now()) - s.start) / 1000 };
 }
 function nextTemplate() {
-  if (!S.templates.length) return null;
+  const list = programTemplates(); if (!list.length) return null;
   for (let i = S.sessions.length - 1; i >= 0; i--) {
-    const idx = S.templates.findIndex(t => t.id === S.sessions[i].templateId);
-    if (idx >= 0) return S.templates[(idx + 1) % S.templates.length];
+    const idx = list.findIndex(t => t.id === S.sessions[i].templateId);
+    if (idx >= 0) return list[(idx + 1) % list.length];
   }
-  return S.templates[0];
+  return list[0];
 }
 
 /* ---------- router ---------- */
@@ -126,9 +176,10 @@ VIEWS.home = () => {
     <div class="stat"><div class="v">${lastW ? fmtNum(lastW.v) : '—'}</div><div class="l">body wt (${unit()})</div></div>
   </div>
   ${!S.active && nt ? `<div class="card"><div class="mute small">Up next</div><div class="row between" style="margin-top:4px"><div class="grow"><h3>${esc(nt.name)}</h3><div class="mute small">${nt.items.length} exercises · ${nt.items.reduce((a, i) => a + i.sets, 0)} sets</div></div><button class="primary" data-act="start" data-id="${nt.id}">Start</button></div></div>` : ''}
-  <div class="row between"><h2>Plans</h2><button class="sm" data-act="new-template">+ New plan</button></div>
+  <div class="row between"><h2>Program</h2><button class="sm" data-act="new-template">+ New plan</button></div>
+  ${(S.programs || []).length ? `<select id="prog-select" style="margin-bottom:10px">${S.programs.map(p => `<option value="${p.id}" ${p.id === S.activeProgram ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : ''}
   <div class="card">
-    ${S.templates.map(t => `<div class="list-item"><div class="grow" data-act="edit-template" data-id="${t.id}"><div style="font-weight:600">${esc(t.name)}</div><div class="mute small">${t.items.map(i => esc(ex(i.exId).name)).join(' · ')}</div></div><button class="sm" data-act="start" data-id="${t.id}" ${S.active ? 'disabled' : ''}>Start</button></div>`).join('') || '<div class="mute">No plans yet.</div>'}
+    ${programTemplates().map(t => `<div class="list-item"><div class="grow" data-act="edit-template" data-id="${t.id}"><div style="font-weight:600">${esc(t.name)}</div><div class="mute small">${t.items.map(i => esc(ex(i.exId).name)).join(' · ')}</div></div><button class="sm" data-act="start" data-id="${t.id}" ${S.active ? 'disabled' : ''}>Start</button></div>`).join('') || '<div class="mute">No plans yet.</div>'}
     <div class="list-item"><div class="grow mute">Empty workout</div><button class="sm" data-act="start" data-id="" ${S.active ? 'disabled' : ''}>Start</button></div>
   </div>`;
 };
@@ -137,12 +188,14 @@ VIEWS.workout = () => {
   const a = S.active; if (!a) { route.view = 'home'; return VIEWS.home(); }
   return `
   <div class="wk-head"><div class="row between">
-    <div class="grow"><div class="wk-title">${esc(a.name)}</div><div class="wk-clock" id="wk-clock">${fmtClock((Date.now() - a.start) / 1000)}</div></div>
+    <div class="grow"><div class="wk-title">${esc(a.name)}${a.low ? ' <span class="pill red">Low-energy</span>' : ''}</div><div class="wk-clock" id="wk-clock">${fmtClock((Date.now() - a.start) / 1000)}</div></div>
     <button class="sm ghost" data-act="minimize">Hide</button>
     <button class="sm primary" data-act="finish">Finish</button>
   </div></div>
+  ${warmCard(a)}
   ${a.entries.map((en, i) => exCard(en, i)).join('')}
   <button class="block" data-act="add-ex">+ Add exercise</button>
+  ${a.warmup && a.warmup !== 'none' && LIB().cooldown.length ? `<div class="card" style="margin-top:12px"><div class="mute small">Optional cool-down (5 min)</div><div class="small" style="margin-top:4px">${LIB().cooldown.map(esc).join(' · ')}</div></div>` : ''}
   <div style="height:10px"></div>
   <button class="block danger" data-act="discard">Discard workout</button>`;
 };
@@ -150,19 +203,21 @@ VIEWS.workout = () => {
 function exCard(en, i) {
   const e = ex(en.exId), a = S.active;
   const last = lastPerformance(en.exId, a.start);
-  let hint = '';
-  if (last && en.repMax) {
-    const working = last.sets.slice(0, en.target || last.sets.length);
-    if (working.length >= (en.target || 1) && working.every(x => x.r >= en.repMax)) {
-      const lower = /Legs/.test(e.group); const inc = S.settings.step * (lower ? 2 : 1);
-      hint = `↑ Hit ${en.repMax}+ on every set last time — try ${fmtNum(Math.max(...working.map(x => x.w)) + inc)} ${unit()}`;
-    }
-  }
-  const target = en.repMin ? `${en.target || en.sets.length} × ${en.repMin}${en.repMax && en.repMax !== en.repMin ? '–' + en.repMax : ''}` : '';
+  const hint = progressHint(en, e, last);
+  const rng = (a, b) => `${a}${b && b !== a ? '–' + b : ''}`;
+  const n = en.target || en.sets.length;
+  let target = '';
+  if (en.tech === 'top' && en.boMin) target = `1 top × ${rng(en.repMin, en.repMax)} + ${n - 1} × ${rng(en.boMin, en.boMax)}`;
+  else if (en.repMin) target = `${n} × ${rng(en.repMin, en.repMax)}${en.repNote === 'meters' ? ' m' : en.repNote ? ' ' + en.repNote : ''}`;
+  if (en.rir) target += `${target ? ' · ' : ''}RIR ${en.rir}`;
+  const partner = en.superset ? a.entries.find((x, j) => j !== i && x.superset === en.superset) : null;
+  const notes = [en.tech && en.tech !== 'top' ? LIB().techText[en.tech] : '', partner ? `Superset with ${ex(partner.exId).name}` : ''].filter(Boolean);
   return `<div class="card ex-card" data-ei="${i}">
     <div class="ex-head">${animThumb(en.exId)}<div class="grow"><div class="ex-name">${esc(e.name)}</div>
-      <div class="ex-target">${target}${target ? ' · ' : ''}rest ${fmtRest(en.rest || S.settings.restDefault)}</div></div>
+      <div class="ex-target">${target}${target ? ' · ' : ''}rest ${fmtRest(en.rest || S.settings.restDefault)}</div>
+      ${notes.length ? `<div class="ex-target" style="color:var(--text)">${notes.map(esc).join(' · ')}</div>` : ''}</div>
       <button class="sm ghost" data-act="ex-menu" data-ei="${i}">•••</button></div>
+    ${en.warm ? `<div class="ex-last">Warm-up: ${esc(en.warm)}</div>` : ''}
     ${last ? `<div class="ex-last">Last (${fmtDate(last.date)}): ${last.sets.map(x => `${fmtNum(x.w || 0)}×${x.r}`).join(' · ')}</div>` : '<div class="ex-last">No history yet</div>'}
     ${hint ? `<div class="hint">${hint}</div>` : ''}
     <table class="sets"><thead><tr><th>Set</th><th>Prev</th><th>${unit()}</th><th>Reps</th><th></th></tr></thead><tbody>
@@ -171,7 +226,31 @@ function exCard(en, i) {
     <div class="set-tools"><button class="sm" data-act="add-set" data-ei="${i}">+ Set</button><button class="sm ghost" data-act="del-set" data-ei="${i}">− Set</button></div>
   </div>`;
 }
+function progressHint(en, e, last) {
+  if (!last || !en.repMax) return '';
+  const lower = e.group === 'Legs', iso = en.role === 'I' || en.role === 'C';
+  const kg = unit() === 'kg';
+  const inc = iso ? (kg ? '+1–2.5' : '+2.5–5') : lower ? (kg ? '+5–10' : '+10–20') : (kg ? '+2.5–5' : '+5–10');
+  if (en.tech === 'top') {
+    const top = last.sets[0];
+    return top && top.r >= en.repMax ? `↑ Top set hit ${top.r} reps last time — add ${inc} ${unit()} to the top set` : '';
+  }
+  const n = en.target || last.sets.length, working = last.sets.slice(0, n);
+  if (working.length >= n && working.every(x => x.r >= en.repMax)) return `↑ Every set hit ${en.repMax} last time — add ${inc} ${unit()}; reps drop back toward ${en.repMin}`;
+  return '';
+}
 function placeholderFor(en, j, last, field) {
+  if (en.tech === 'top' && j > 0) {
+    if (field === 'r') return en.boMax || en.repMax || '';
+    const tw = num(en.sets[0].w) ?? num((last && last.sets[0] || {}).w);
+    const prevBo = en.sets.slice(1, j).map(x => num(x.w)).filter(v => v != null).pop();
+    if (prevBo != null) return prevBo;
+    if (tw) return roundTo(tw * 0.9, unit() === 'kg' ? 2.5 : 5);
+  }
+  if (en.tech === 'top' && j === 0) {
+    if (field === 'r') return en.repMax || '';
+    const lt = last && last.sets[0]; return lt ? lt.w : '';
+  }
   for (let k = j - 1; k >= 0; k--) { const v = en.sets[k][field]; if (v != null && v !== '') return v; }
   if (last) { const ls = last.sets[Math.min(j, last.sets.length - 1)]; if (ls && ls[field] != null) return ls[field]; }
   return field === 'r' && en.repMin ? en.repMax || en.repMin : '';
@@ -179,11 +258,19 @@ function placeholderFor(en, j, last, field) {
 function setRow(en, i, j, last) {
   const x = en.sets[j]; const ls = last && last.sets[j];
   return `<tr class="${x.done ? 'done' : ''}" data-ei="${i}" data-si="${j}">
-    <td class="n">${j + 1}</td>
+    <td class="n">${en.tech === 'top' ? (j === 0 ? 'Top' : 'B/O') : j + 1}</td>
     <td class="prev">${ls ? `${fmtNum(ls.w || 0)}×${ls.r}` : '—'}</td>
     <td><input inputmode="decimal" type="text" data-f="w" value="${x.w ?? ''}" placeholder="${esc(placeholderFor(en, j, last, 'w'))}"></td>
     <td><input inputmode="numeric" type="text" data-f="r" value="${x.r ?? ''}" placeholder="${esc(placeholderFor(en, j, last, 'r'))}"></td>
     <td class="ck"><button class="ckb" data-act="check">✓</button></td></tr>`;
+}
+
+function warmCard(a) {
+  const list = (LIB().routines || {})[a.warmup]; if (!list || !list.length) return '';
+  const done = a.warmDone || [], all = done.length >= list.length;
+  if (a.warmHide || all) return `<div class="card row between" style="padding:10px 14px"><div class="small ${all ? 'green' : 'mute'}">${all ? '✓ Warm-up done' : 'Warm-up hidden'} · ${done.length}/${list.length}</div><button class="sm ghost" data-act="warm-toggle">${a.warmHide ? 'Show' : 'Hide'}</button></div>`;
+  return `<div class="card"><div class="row between"><div><h3>Warm-up · ${a.warmup === 'upper' ? 'upper body' : a.warmup === 'lower' ? 'lower body' : 'full body'}</h3><div class="mute small">5 min bike or incline walk, then these (~7 min)</div></div><button class="sm ghost" data-act="warm-toggle">Hide</button></div>
+    ${list.map((w, k) => `<div class="list-item" data-act="warm-tick" data-i="${k}" style="padding:9px 0"><span class="warm-ck ${done.includes(k) ? 'on' : ''}">${done.includes(k) ? '✓' : ''}</span><div class="grow small">${esc(w)}</div></div>`).join('')}</div>`;
 }
 
 VIEWS.summary = id => {
@@ -348,6 +435,7 @@ VIEWS.template = () => {
         <div><label>Rep min</label><input data-tf="repMin" inputmode="numeric" value="${it.repMin ?? ''}"></div>
         <div><label>Rep max</label><input data-tf="repMax" inputmode="numeric" value="${it.repMax ?? ''}"></div>
         <div><label>Rest s</label><input data-tf="rest" inputmode="numeric" value="${it.rest ?? ''}"></div>
+        <div><label>RIR</label><input data-tf="rir" value="${esc(it.rir ?? '')}"></div>
       </div></div>`).join('') || '<div class="mute">No exercises yet.</div>'}
     <button class="block" style="margin-top:10px" data-act="t-add">+ Add exercise</button>
   </div>
@@ -375,17 +463,19 @@ function closeModal() { $('#modal').classList.add('hidden'); $('#modal').innerHT
 function sheet(html) { const m = $('#modal'); m.innerHTML = `<div class="sheet">${html}</div>`; m.classList.remove('hidden'); }
 
 /* ---------- workout actions ---------- */
-function startWorkout(tid) {
+function startWorkout(tid, low) {
   if (S.active) return go('workout');
   const t = S.templates.find(x => x.id === tid);
-  const a = { id: uid(), templateId: t ? t.id : null, name: t ? t.name : 'Workout', start: Date.now(), restEnd: null, entries: [] };
-  if (t) a.entries = t.items.map(it => newEntry(it.exId, it, a.start));
+  const a = { id: uid(), templateId: t ? t.id : null, name: t ? t.name : 'Workout', start: Date.now(), restEnd: null, entries: [], low: !!low, warmup: t && t.warmup ? t.warmup : (t ? 'full' : null), warmDone: [] };
+  if (t) a.entries = (low ? lowEnergyItems(t.items) : t.items).map(it => newEntry(it.exId, it, a.start));
   S.active = a; save(); go('workout'); requestWake(); unlockAudio();
 }
 function newEntry(exId, it = {}, ts = Date.now()) {
   const last = lastPerformance(exId, ts);
   const n = it.sets || (last ? last.sets.length : 3);
-  return { exId, target: it.sets || null, repMin: it.repMin || null, repMax: it.repMax || null, rest: it.rest || null, sets: Array.from({ length: n }, () => ({ w: null, r: null, done: false })) };
+  const e = { exId, target: it.sets || null, sets: Array.from({ length: n }, () => ({ w: null, r: null, done: false })) };
+  for (const f of ENTRY_FIELDS) e[f] = it[f] != null ? it[f] : (f === 'repMin' || f === 'repMax' || f === 'rest' ? null : undefined);
+  return e;
 }
 function finishWorkout() {
   const a = S.active; if (!a) return;
@@ -474,7 +564,7 @@ async function pullAndMerge(announce) {
     if (remote && (remote.updatedAt || 0) > (S.updatedAt || 0)) {
       const keepActive = S.active && !remote.active ? S.active : null;
       S = Object.assign(DEFAULT_STATE(), remote); if (keepActive) S.active = keepActive;
-      localStorage.setItem(LS, JSON.stringify(S)); render(); if (announce) toast('Pulled latest from cloud');
+      if (migratePrograms()) save(); else localStorage.setItem(LS, JSON.stringify(S)); render(); if (announce) toast('Pulled latest from cloud');
     } else if (!remote || (S.updatedAt || 0) > (remote.updatedAt || 0)) { await push(); if (announce) toast('Backed up to cloud'); }
     else if (announce) toast('Already in sync');
     cloud.lastSync = Date.now(); saveCloud();
@@ -517,7 +607,30 @@ document.addEventListener('click', async e => {
   const act = el.dataset.act, id = el.dataset.id;
   unlockAudio();
   switch (act) {
-    case 'start': return startWorkout(id);
+    case 'start': {
+      const t = S.templates.find(x => x.id === id);
+      if (!t || !t.items.length) return startWorkout(id);
+      const full = t.items.reduce((a, i) => a + i.sets, 0), lowN = lowEnergyItems(t.items).reduce((a, i) => a + i.sets, 0);
+      return sheet(`<h2>${esc(t.name)}</h2><div class="stack">
+        <button class="block primary" data-act="start-go" data-id="${id}">Start · ${full} working sets</button>
+        <button class="block" data-act="start-go" data-id="${id}" data-low="1">Low-energy day · ${lowN} sets</button>
+        <div class="mute small">Low-energy keeps the main lifts at full weight and cuts ~25–33% of sets. If you're dizzy, nauseous or unusually weak, skip today.</div>
+        <button class="block ghost" data-act="close-modal">Cancel</button></div>`);
+    }
+    case 'start-go': closeModal(); return startWorkout(id, el.dataset.low === '1');
+    case 'warm-tick': { const k = +el.dataset.i; const w = S.active.warmDone; const p = w.indexOf(k); if (p >= 0) w.splice(p, 1); else w.push(k); save(); return render(); }
+    case 'warm-toggle': S.active.warmHide = !S.active.warmHide; save(); return render();
+    case 'ex-alt': {
+      const i = +el.dataset.ei; const en = S.active.entries[i];
+      return sheet(`<h2>Use alternative</h2><div class="mute small" style="margin:-6px 0 8px">For ${esc(ex(en.exId).name)} · today only, each keeps its own history</div>${(en.alts || []).map(a => `<div class="list-item" data-act="use-alt" data-ei="${i}" data-id="${a}">${animThumb(a, 'mini', false)}<div class="grow">${esc(ex(a).name)}<div class="mute small">${esc(ex(a).equip || '')}</div></div><span class="chev">›</span></div>`).join('')}<button class="block ghost" style="margin-top:10px" data-act="close-modal">Cancel</button>`);
+    }
+    case 'use-alt': {
+      const i = +el.dataset.ei; const old = S.active.entries[i];
+      if (old.sets.some(x => x.done) && !confirm('Sets already logged for this exercise will be replaced. Continue?')) return;
+      const it = { sets: old.target || old.sets.length }; ENTRY_FIELDS.forEach(f => { if (old[f] != null) it[f] = old[f]; });
+      it.alts = [old.exId, ...(old.alts || []).filter(a => a !== id)];
+      S.active.entries[i] = newEntry(id, it); save(); closeModal(); return render();
+    }
     case 'resume': return go('workout');
     case 'minimize': return go('home');
     case 'finish': return finishWorkout();
@@ -542,14 +655,15 @@ document.addEventListener('click', async e => {
     case 'ex-menu': {
       const i = +el.dataset.ei;
       return sheet(`<h2>${esc(ex(S.active.entries[i].exId).name)}</h2><div class="stack">
-        <button class="block" data-act="ex-swap" data-ei="${i}">Swap exercise</button>
+        ${(S.active.entries[i].alts || []).length ? `<button class="block primary" data-act="ex-alt" data-ei="${i}">Use alternative (machine taken?)</button>` : ''}
+        <button class="block" data-act="ex-swap" data-ei="${i}">Swap for any exercise</button>
         <button class="block" data-act="ex-up" data-ei="${i}">Move up</button>
         <button class="block" data-act="ex-down" data-ei="${i}">Move down</button>
         <button class="block" data-act="ex-rest" data-ei="${i}">Change rest time</button>
         <button class="block danger" data-act="ex-remove" data-ei="${i}">Remove from workout</button>
         <button class="block ghost" data-act="close-modal">Cancel</button></div>`);
     }
-    case 'ex-swap': { const i = +el.dataset.ei; closeModal(); return openPicker(exId => { const old = S.active.entries[i]; const ne = newEntry(exId, { sets: old.target || old.sets.length, repMin: old.repMin, repMax: old.repMax, rest: old.rest }); S.active.entries[i] = ne; save(); render(); }); }
+    case 'ex-swap': { const i = +el.dataset.ei; closeModal(); return openPicker(exId => { const old = S.active.entries[i]; const it = { sets: old.target || old.sets.length }; ENTRY_FIELDS.forEach(f => { if (old[f] != null && f !== 'alts') it[f] = old[f]; }); const ne = newEntry(exId, it); S.active.entries[i] = ne; save(); render(); }); }
     case 'ex-up': case 'ex-down': { const i = +el.dataset.ei, j = act === 'ex-up' ? i - 1 : i + 1; const arr = S.active.entries; if (j >= 0 && j < arr.length) { [arr[i], arr[j]] = [arr[j], arr[i]]; save(); } closeModal(); return render(); }
     case 'ex-rest': { const i = +el.dataset.ei; const en = S.active.entries[i]; const v = prompt('Rest seconds', en.rest || S.settings.restDefault); if (v && num(v)) { en.rest = Math.round(num(v)); save(); } closeModal(); return render(); }
     case 'ex-remove': { const i = +el.dataset.ei; const en = S.active.entries[i]; if (en.sets.some(x => x.done) && !confirm('This exercise has logged sets. Remove it?')) return; S.active.entries.splice(i, 1); save(); closeModal(); return render(); }
@@ -565,10 +679,10 @@ document.addEventListener('click', async e => {
     case 'cancel-template': editing = null; return go('home');
     case 'save-template': {
       readTemplateForm(); const i = S.templates.findIndex(t => t.id === editing.id);
-      if (i >= 0) S.templates[i] = editing; else S.templates.push(editing);
+      if (i >= 0) S.templates[i] = editing; else { S.templates.push(editing); const p = progOf(); if (p) p.templates.push(editing.id); }
       editing = null; save(); toast('Plan saved'); return go('home');
     }
-    case 'del-template': if (confirm(`Delete plan “${editing.name}”? Past workouts stay in history.`)) { S.templates = S.templates.filter(t => t.id !== editing.id); editing = null; save(); go('home'); } return;
+    case 'del-template': if (confirm(`Delete plan “${editing.name}”? Past workouts stay in history.`)) { S.templates = S.templates.filter(t => t.id !== editing.id); (S.programs || []).forEach(p => p.templates = p.templates.filter(x => x !== editing.id)); editing = null; save(); go('home'); } return;
     case 't-add': readTemplateForm(); return openPicker(exId => { editing.items.push({ id: uid(), exId, sets: 3, repMin: 8, repMax: 12, rest: S.settings.restDefault }); render(); });
     case 't-swap': { readTemplateForm(); const i = +el.dataset.i; return openPicker(exId => { editing.items[i].exId = exId; render(); }); }
     case 't-del': { readTemplateForm(); editing.items.splice(+el.dataset.i, 1); return render(); }
@@ -629,6 +743,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.id === 'prog-select') { S.activeProgram = t.value; save(); return render(); }
   if (t.dataset.set) {
     const k = t.dataset.set; let v = t.type === 'checkbox' ? t.checked : t.value;
     if (['step', 'restDefault', 'proteinTarget'].includes(k)) v = num(v) || S.settings[k];
@@ -645,7 +760,7 @@ document.addEventListener('focusin', e => { if (e.target.matches('.sets input'))
 
 function readTemplateForm() {
   if (!editing) return; const n = $('#t-name'); if (n) editing.name = n.value.trim() || 'Plan';
-  $$('.tmpl-item').forEach(row => { const it = editing.items[+row.dataset.ti]; $$('input[data-tf]', row).forEach(inp => { const v = num(inp.value); it[inp.dataset.tf] = inp.dataset.tf === 'sets' ? Math.max(1, Math.round(v || 1)) : (v == null ? null : Math.round(v)); }); });
+  $$('.tmpl-item').forEach(row => { const it = editing.items[+row.dataset.ti]; $$('input[data-tf]', row).forEach(inp => { if (inp.dataset.tf === 'rir') { it.rir = inp.value.trim() || undefined; return; } const v = num(inp.value); it[inp.dataset.tf] = inp.dataset.tf === 'sets' ? Math.max(1, Math.round(v || 1)) : (v == null ? null : Math.round(v)); }); });
 }
 function readCloudForm() {
   const u = $('#c-url'), k = $('#c-key'), sc = $('#c-shortcut');
@@ -687,7 +802,7 @@ document.addEventListener('visibilitychange', () => {
 });
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
-if (!S.updatedAt) save(true);
+if (migratePrograms()) save(); else if (!S.updatedAt) save(true);
 if (S.active) route.view = 'workout';
 render();
 if (auth && cloudReady()) pullAndMerge(false).then(() => { if (!cloud.token) loadToken(); });

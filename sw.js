@@ -1,6 +1,6 @@
 // Bump VERSION whenever you deploy changes so phones pick up the new files.
-const VERSION = 'liftlog-v4';
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'anim.js', 'config.js', 'manifest.webmanifest',
+const VERSION = 'liftlog-v5';
+const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'anim.js', 'programs.js', 'config.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
