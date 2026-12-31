@@ -573,8 +573,10 @@ async function pullAndMerge(announce) {
 
 /* ---------- Apple Watch calorie import ---------- */
 let pendingKcal = null; // {sessionId, since}
+// any logged session: lifting or running (running lives in S.run.sessions)
+const findAnySession = id => S.sessions.find(x => x.id === id) || ((S.run && S.run.sessions) || []).find(x => x.id === id);
 function pullKcal(sid) {
-  const s = S.sessions.find(x => x.id === sid); if (!s) return;
+  const s = findAnySession(sid); if (!s) return;
   const minutes = Math.ceil(((s.end || Date.now()) - s.start) / 60000) + 2;
   const fromNow = Math.ceil((Date.now() - s.start) / 60000) + 2;
   if (fromNow - minutes > 30) toast('Heads up: this only counts energy from the last ' + fromNow + ' min, so it may include time after the workout.', 5000);
@@ -589,7 +591,7 @@ async function pollKcal() {
   try {
     const rows = await rest('wk_energy?select=*&consumed=eq.false&created_at=gte.' + encodeURIComponent(new Date(pendingKcal.since).toISOString()) + '&order=created_at.desc&limit=1');
     if (rows && rows[0]) {
-      const s = S.sessions.find(x => x.id === pendingKcal.sessionId);
+      const s = findAnySession(pendingKcal.sessionId);
       if (s) { s.kcal = Number(rows[0].active_kcal); s.kcalSource = 'watch'; save(); }
       await rest('wk_energy?id=eq.' + rows[0].id, { method: 'PATCH', body: JSON.stringify({ consumed: true }) });
       pendingKcal = null; toast(`Got ${Math.round(s ? s.kcal : rows[0].active_kcal)} kcal from your watch`); render(); return;
@@ -694,7 +696,7 @@ document.addEventListener('click', async e => {
     case 'open-ex': return go('exercise', id);
     case 'del-session': if (confirm('Delete this workout permanently?')) { S.sessions = S.sessions.filter(s => s.id !== id); save(); go('history'); } return;
     case 'pull-kcal': return pullKcal(id);
-    case 'save-kcal': { const v = num($('#kcal-manual').value); if (!v) return toast('Enter a number'); const s = S.sessions.find(x => x.id === id); s.kcal = v; s.kcalSource = 'manual'; save(); toast('Saved'); return render(); }
+    case 'save-kcal': { const v = num($('#kcal-manual').value); if (!v) return toast('Enter a number'); const s = findAnySession(id); s.kcal = v; s.kcalSource = 'manual'; save(); toast('Saved'); return render(); }
 
     case 'add-protein': return addProtein(+el.dataset.v);
     case 'add-protein-custom': { const v = num($('#p-custom').value); if (!v) return toast('Enter grams'); return addProtein(v, $('#p-note').value.trim()); }
